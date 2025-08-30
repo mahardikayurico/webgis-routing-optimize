@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <title>WebGIS Distribusi Energi • Leaflet + OSRM (Koordinat Saja)</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Leaflet CSS: stylesheet inti untuk komponen peta Leaflet -->
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+      crossorigin=""
+    />
+    <!-- Font Google: Inter untuk tipografi UI yang modern, mudah dibaca -->
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <style>
+      /* Variabel CSS untuk tema warna & bayangan UI */
+      :root {
+        --bg: #0b132b;
+        --panel: #ffffffee;   /* panel semi-transparan agar terasa "glass" */
+        --text: #0f172a;
+        --muted: #6b7280;     /* teks sekunder */
+        --accent: #22c55e;    /* aksen hijau */
+        --red: #ef4444;       /* marker kilang */
+        --blue: #3b82f6;      /* marker depo */
+        --green: #22c55e;     /* marker SPBU */
+        --purple: #8b5cf6;    /* rute kilang→depo */
+        --amber: #f59e0b;     /* rute depo→SPBU */
+        --shadow: 0 20px 60px rgba(2, 6, 23, 0.18); /* bayangan lembut */
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Arial,
+          sans-serif;
+        color: var(--text);
+      }
+      /* Layout 2 kolom: sidebar kiri 420px dan peta kanan fleksibel */
+      #app {
+        display: grid;
+        grid-template-columns: 420px 1fr;
+        height: 100%;
+        /* gradasi lembut sebagai latar */
+        background: linear-gradient(135deg, #f8fafc 0%, #eef2ff 100%);
+      }
+      #map {
+        width: 100%;
+        height: 100%;
+      }
+
+      .sidebar {
+        background: var(--panel);
+        backdrop-filter: blur(8px); /* efek glass */
+        padding: 16px 20px 14px;
+        overflow: auto;             /* agar bisa discroll saat konten tinggi */
+        border-right: 1px solid #e5e7eb;
+      }
+      .header {
+        margin-bottom: 8px;
+      }
+      .badge {
+        display: inline-block;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.2px;
+        background: #e5e7eb;
+        color: #111827;
+        padding: 4px 8px;
+        border-radius: 999px; /* kapsul */
+      }
+      h1 {
+        font-size: 18px;
+        margin: 10px 0 6px;
+        line-height: 1.2;
+      }
+      .sub {
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      label {
+        font-weight: 600;
+        font-size: 12px;
+        margin: 14px 0 6px;
+        display: block;
+      }
+      input[type="text"],
+      textarea {
+        width: 100%;
+        border: 1px solid #e5e7eb;
+        background: #fafafa;
+        padding: 10px 12px;
+        border-radius: 12px;
+        outline: none;
+        font-size: 13px;
+        transition: border 0.2s, box-shadow 0.2s, background 0.2s;
+      }
+      input:focus,
+      textarea:focus {
+        background: #fff;
+        border-color: var(--accent);                 /* aksen fokus */
+        box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.15); /* ring fokus */
+      }
+
+      .row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;  /* dua kolom */
+        gap: 10px;
+        align-items: center;
+      }
+      .pill {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        color: #111827;
+        margin: 8px 0 0;
+      }
+      .pill input {
+        transform: translateY(1px); /* sedikit turunkan agar sejajar teks */
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin: 12px 0 6px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 14px;
+        border: 0;
+        border-radius: 12px;
+        cursor: pointer;
+        font-weight: 700;
+        letter-spacing: 0.2px;
+        background: #111827;    /* tombol utama gelap */
+        color: #fff;
+        box-shadow: var(--shadow);
+        transition: transform 0.03s ease-in-out, opacity 0.2s;
+      }
+      .btn:active {
+        transform: translateY(1px); /* efek "tekan" */
+      }
+      .btn.secondary {
+        background: #f3f4f6;
+        color: #111827;
+      }
+      .btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
+      .legend {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-top: 10px;
+      }
+      .chip {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: #f3f4f6;
+        padding: 6px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+      }
+      .dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+      }
+
+      .status {
+        margin-top: 10px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .list {
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px dashed #e5e7eb; /* pemisah konten */
+        font-size: 12px;
+        color: #374151;
+        max-height: 190px;  /* batasi tinggi log, scroll kalau lebih */
+        overflow: auto;
+      }
+      .list h4 {
+        margin: 10px 0 6px;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.3px;
+        color: #111827;
+      }
+      .list ul {
+        margin: 0 0 8px 18px;
+        padding: 0;
+      }
+      .code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        background: #f3f4f6;
+        border-radius: 6px;
+        padding: 2px 6px;
+      }
+
+      .footer {
+        font-size: 11px;
+        color: #9ca3af;
+        margin: 10px 0 6px;
+      }
+
+      @media (max-width: 980px) {
+        /* Responsif: saat layar sempit, sidebar jadi panel mengambang */
+        #app {
+          grid-template-columns: 1fr;
+        }
+        .sidebar {
+          position: absolute;
+          z-index: 1000;
+          width: 88%;
+          max-width: 720px;
+          margin: 12px;
+          border-radius: 16px;
+          box-shadow: var(--shadow);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <aside class="sidebar">
+        <div class="header">
+          <span class="badge">Demo Pelatihan IMGI X HI SPATIAL</span>
+          <h1>Optimalisasi Distribusi & Logistik Energi</h1>
+          <div class="sub">
+            <!-- Instruksi input: semua dalam format lat,lon agar tak bergantung geocoder -->
+            Masukkan <b>kilang</b> (1 baris), daftar <b>depo</b>, dan daftar
+            <b>SPBU</b> — semuanya dalam format
+            <span class="code">lat,lon</span>. Sistem akan mengelompokkan SPBU
+            ke depo terdekat dan mengurutkan rute dengan OSRM.
+          </div>
+        </div>
+
+        <label for="kilang">Kilang (1 koordinat "lat,lon")</label>
+        <input id="kilang" type="text" placeholder="-6.133,106.897" />
+
+        <label for="depo">Depo (satu koordinat per baris)</label>
+        <textarea
+          id="depo"
+          rows="4"
+          placeholder="-6.106,106.884
+-6.417,107.458
+-6.946,107.574"
+        ></textarea>
+
+        <label for="spbu">SPBU (satu koordinat per baris)</label>
+        <textarea
+          id="spbu"
+          rows="7"
+          placeholder="-6.203,106.845
+-6.244,106.783
+-6.223,106.836
+-6.267,106.786
+-6.261,107.171
+-6.305,107.298"
+        ></textarea>
+
+        <div class="row">
+          <label class="pill"
+            ><input type="checkbox" id="returnDepot" /> Kembali ke depo (tutup
+            loop)</label
+          >
+          <label class="pill"
+            ><input type="checkbox" id="drawToKilang" checked /> Tampilkan rute
+            Kilang→Depo</label
+          >
+        </div>
+
+        <div class="actions">
+          <button class="btn" id="runBtn">Optimasi & Tampilkan</button>
+          <button class="btn secondary" id="sampleBtn">Contoh Data</button>
+          <button class="btn secondary" id="clearBtn">Bersihkan</button>
+        </div>
+
+        <div class="legend">
+          <div class="chip">
+            <span class="dot" style="background: var(--red)"></span>Kilang
+          </div>
+          <div class="chip">
+            <span class="dot" style="background: var(--blue)"></span>Depo
+          </div>
+          <div class="chip">
+            <span class="dot" style="background: var(--green)"></span>SPBU
+          </div>
+          <div class="chip">
+            <span class="dot" style="background: var(--purple)"></span>Rute
+            Kilang→Depo
+          </div>
+          <div class="chip">
+            <span class="dot" style="background: var(--amber)"></span>Rute
+            Depo→SPBU
+          </div>
+        </div>
+
+        <div id="status" class="status">Siap.</div>
+        <div id="output" class="list"></div>
+        <div class="footer">
+          Routing: OSRM server publik • Semua input wajib
+          <span class="code">lat,lon</span>.
+        </div>
+      </aside>
+      <div id="map"></div>
+    </div>
+
+    <!-- Leaflet JS: pustaka peta interaktif -->
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+      crossorigin=""
+    ></script>
+
+    <script>
+      // ============ MAP SETUP ============
+      // Inisialisasi peta. setView ke koordinat Indonesia [-2.5, 118.0] dengan zoom 5
+      // Angka 5 dipilih agar cakupan Indonesia terlihat utuh saat awal.
+      const map = L.map("map", { zoomControl: true }).setView([-2.5, 118.0], 5);
+
+      // Tambahkan layer ubin (tile) dari OpenStreetMap.
+      // maxZoom 19 karena OSM standar mendukung hingga level detail 19.
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap contributors",
+      }).addTo(map);
+
+      // Kontrol skala di pojok peta, metric=true (meter/km), imperial=false (non mil)
+      L.control.scale({ metric: true, imperial: false }).addTo(map);
+
+      // LayerGroup untuk memisahkan rute dan marker agar mudah direset
+      const routesLayer = L.layerGroup().addTo(map);
+      const markersLayer = L.layerGroup().addTo(map);
+
+      // Simple circle markers
+      // Fungsi pembuat marker lingkaran dengan warna & label (tooltip) sederhana.
+      function cm(lat, lng, color, label) {
+        const m = L.circleMarker([lat, lng], {
+          radius: 8,          // ukuran marker
+          color: "#fff",      // outline putih agar kontras
+          weight: 2,          // ketebalan outline
+          fillColor: color,   // warna isi sesuai peran (kilang/depo/SPBU)
+          fillOpacity: 0.95,  // hampir solid agar jelas
+        });
+        // Tooltip kecil di atas marker untuk identitas cepat
+        if (label) m.bindTooltip(label, { direction: "top", offset: [0, -8] });
+        return m;
+      }
+
+      // ============ UI ELEMENTS ============
+      // Helper untuk ambil elemen by id, dan cache beberapa elemen UI
+      const el = (id) => document.getElementById(id);
+      const kilangInput = el("kilang");
+      const depoInput = el("depo");
+      const spbuInput = el("spbu");
+      const returnDepot = el("returnDepot");
+      const drawToKilang = el("drawToKilang");
+      const runBtn = el("runBtn");
+      const sampleBtn = el("sampleBtn");
+      const clearBtn = el("clearBtn");
+      const statusEl = el("status");
+      const outputEl = el("output");
+
+      // Update status kecil di bawah legend
+      function setStatus(msg) {
+        statusEl.textContent = msg;
+      }
+      // Tambah baris HTML ke panel log/output
+      function appendOutput(html) {
+        outputEl.insertAdjacentHTML("beforeend", html);
+      }
+      // Bersihkan semua layer & panel log
+      function clearAll() {
+        markersLayer.clearLayers();
+        routesLayer.clearLayers();
+        outputEl.innerHTML = "";
+        setStatus("Siap.");
+      }
+      clearBtn.addEventListener("click", clearAll);
+
+      // Isi contoh data (koordinat) agar demo langsung jalan tanpa geocoding
+      sampleBtn.addEventListener("click", () => {
+        kilangInput.value = "-6.133,106.897"; // Integrated Terminal Plumpang (kilang)
+
+        // Tiga depo contoh (sekitar Tj. Priok, Cikampek, Bandung)
+        depoInput.value = `
+        -6.106,106.884   
+        -6.417,107.458  
+        -6.946,107.574  `;
+
+        // 15 SPBU (5 sekitar Jakarta, 5 Karawang/Purwakarta, 5 Bandung) untuk clustering
+        spbuInput.value = `
+        -6.203,106.845   
+        -6.244,106.783   
+        -6.223,106.836   
+        -6.267,106.786  
+        -6.190,106.833  
+
+        -6.291,107.482  
+        -6.435,107.490  
+        -6.398,107.418  
+        -6.341,107.344   
+        -6.382,107.542   
+
+        -6.914,107.609   
+        -6.921,107.607   
+        -6.934,107.604   
+        -6.950,107.630   
+        -6.956,107.642 
+        `;
+
+        setStatus("Contoh data (koordinat) terisi: 1 kilang, 3 depo, 15 SPBU.");
+      });
+
+      // ============ UTIL ============
+      // Pecah teks multi-baris menjadi array baris non-kosong (trim spasi)
+      function lines(t) {
+        return (t || "")
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0);
+      }
+      // Parser "lat,lon" dari satu baris.
+      // Mendukung baris dengan komentar gaya /* ... */ yang dibuang dulu.
+      function parseLatLon(s) {
+        // Mendukung baris seperti: "-6.133,106.897", atau "-6.133 , 106.897   /* komentar */"
+        const noComment = s.replace(/\/\*.*?\*\//g, "").trim();
+        const m = noComment.match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
+        if (!m) return null;
+        const lat = parseFloat(m[1]);
+        const lon = parseFloat(m[2]);
+        // Validasi dasar range koordinat
+        if (isNaN(lat) || isNaN(lon)) return null;
+        if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+        return { lat, lon };
+      }
+      // Parser daftar koordinat dari textarea: kumpulkan yang valid, catat baris yang gagal
+      function parseListCoords(text) {
+        const arr = [];
+        const bad = [];
+        lines(text).forEach((ln, idx) => {
+          const p = parseLatLon(ln);
+          if (p) arr.push(p);
+          else bad.push({ idx: idx + 1, ln });
+        });
+        // ok=true jika minimal ada satu titik valid
+        return { ok: arr.length > 0, coords: arr, bad };
+      }
+      // Rumus Haversine untuk jarak "garis lurus" permukaan bumi (meter)
+      // R = 6371000 m (jari-jari bumi standar rata-rata).
+      function haversine(a, b) {
+        const R = 6371000,
+          toRad = (x) => (x * Math.PI) / 180;
+        const dLat = toRad(b.lat - a.lat),
+          dLon = toRad(b.lon - a.lon);
+        const lat1 = toRad(a.lat),
+          lat2 = toRad(b.lat);
+        // h = sin²(dLat/2) + cos(lat1)*cos(lat2)*sin²(dLon/2)
+        // jarak = 2 * R * asin( sqrt(h) )
+        const h =
+          Math.sin(dLat / 2) ** 2 +
+          Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+        return 2 * R * Math.asin(Math.sqrt(h));
+      }
+      // Format jarak meter → "X.Y km" (satu desimal agar ringkas)
+      function fmtDist(m) {
+        return (m / 1000).toFixed(1) + " km";
+      }
+      // Format durasi detik → "H j M m" atau "M m" (pembulatan menit)
+      function fmtDur(s) {
+        const h = Math.floor(s / 3600),
+          m = Math.round((s % 3600) / 60);
+        if (h > 0) return `${h} j ${m} m`;
+        return `${m} m`;
+      }
+      // Pembanding float untuk koordinat (toleransi ~1e-5 ~ ~1m di lintang ekuator)
+      // Dipakai saat perlu cek approximate equality.
+      function nearEqual(a, b, eps = 1e-5) {
+        return Math.abs(a - b) <= eps;
+      }
+
+      // ============ OSRM HELPERS ============
+      const OSRM = "https://router.project-osrm.org"; // endpoint OSRM publik (profil mobil default)
+
+      // Panggil OSRM Trip: menyelesaikan "Traveling Salesman Problem" sederhana
+      // agar mengurutkan kunjungan titik-titik (minim jarak/waktu).
+      // Param:
+      // - coords: array {lat,lon} dengan elemen pertama bisa dianggap titik start
+      // - sourceFirst=true + roundtrip=false → paksa mulai dari titik pertama (start tetap), akhiri bebas
+      // - overview=full, geometries=geojson → agar rute bisa digambar di Leaflet
+      async function osrmTrip(
+        coords,
+        { sourceFirst = false, roundtrip = false } = {}
+      ) {
+        const path = coords.map((c) => `${c.lon},${c.lat}`).join(";");
+        const params = new URLSearchParams();
+        params.set("overview", "full");
+        params.set("geometries", "geojson");
+        params.set("roundtrip", roundtrip ? "true" : "false");
+        if (sourceFirst && !roundtrip) params.set("source", "first");
+        const url = `${OSRM}/trip/v1/driving/${path}?${params.toString()}`;
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(`OSRM Trip HTTP ${r.status}`);
+        const js = await r.json();
+        if (js.code !== "Ok" || !js.trips || !js.trips.length)
+          throw new Error("OSRM Trip gagal");
+        return js;
+      }
+
+      // Panggil OSRM Route: rute dari titik A ke B (dua titik)
+      // overview & geometries sama seperti di atas untuk keperluan visualisasi
+      async function osrmRoute(a, b) {
+        const url = `${OSRM}/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson`;
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(`OSRM Route HTTP ${r.status}`);
+        const js = await r.json();
+        if (js.code !== "Ok" || !js.routes || !js.routes.length)
+          throw new Error("OSRM Route gagal");
+        return js;
+      }
+
+      // ============ CLUSTERING: SPBU -> nearest Depo ============
+      // Kelompokkan setiap SPBU ke depo terdekat menggunakan jarak haversine (garis lurus).
+      // Alasan: cepat & tidak perlu banyak request ke OSRM.
+      // Konsekuensi: "kedekatan jalan" tidak diperhitungkan, jadi ini pendekatan heuristik cepat.
+      function assignSpbuToDepots(spbus, depos) {
+        const buckets = depos.map(() => []);
+        spbus.forEach((s) => {
+          let best = 0,
+            bestD = Infinity;
+          depos.forEach((d, idx) => {
+            const dist = haversine(
+              { lat: s.lat, lon: s.lon },
+              { lat: d.lat, lon: d.lon }
+            );
+            if (dist < bestD) {
+              bestD = dist;
+              best = idx;
+            }
+          });
+          buckets[best].push(s);
+        });
+        return buckets;
+      }
+
+      // Palet warna untuk membedakan rute per depo saat digambar di peta
+      const clusterColors = [
+        "#f59e0b",
+        "#10b981",
+        "#ec4899",
+        "#06b6d4",
+        "#84cc16",
+        "#e11d48",
+        "#0ea5e9",
+        "#a855f7",
+        "#f97316",
+        "#22c55e",
+      ];
+
+      // Utility (sisa) untuk cari index berdasarkan koordinat "snapped" OSRM.
+      // Saat ini tak dipakai untuk labeling (kita sudah pakai waypoint_index),
+      // tapi disimpan jika perlu debugging koordinat.
+      function findIndexByCoord(list, target) {
+        // Cari index berdasarkan kecocokan koordinat (approx)
+        for (let i = 0; i < list.length; i++) {
+          if (
+            nearEqual(list[i].lat, target[1]) &&
+            nearEqual(list[i].lon, target[0])
+          )
+            return i;
+        }
+        return -1;
+      }
+
+      // ============ MAIN ============
+      runBtn.addEventListener("click", async () => {
+        clearAll();
+        runBtn.disabled = true;
+
+        try {
+          // --- Parse input ---
+          const kilangStr = kilangInput.value.trim();
+          const kilang = parseLatLon(kilangStr);
+          if (!kilang) {
+            alert('Format Kilang harus "lat,lon".');
+            return;
+          }
+
+          const pDepo = parseListCoords(depoInput.value);
+          const pSpbu = parseListCoords(spbuInput.value);
+          if (!pDepo.ok) {
+            alert('Minimal 1 Depo dengan format "lat,lon".');
+            return;
+          }
+          if (!pSpbu.ok) {
+            alert('Minimal 1 SPBU dengan format "lat,lon".');
+            return;
+          }
+
+          // Jika ada baris yang gagal diparse, diberi info indeks barisnya.
+          if (pDepo.bad.length) {
+            appendOutput(
+              `<div>⚠️ Beberapa baris Depo di-skip (format salah): ${pDepo.bad
+                .map((b) => b.idx)
+                .join(", ")}</div>`
+            );
+          }
+          if (pSpbu.bad.length) {
+            appendOutput(
+              `<div>⚠️ Beberapa baris SPBU di-skip (format salah): ${pSpbu.bad
+                .map((b) => b.idx)
+                .join(", ")}</div>`
+            );
+          }
+
+          const depos = pDepo.coords;
+          const spbus = pSpbu.coords;
+
+          // --- Plot markers ---
+          // Ambil warna dari CSS variable agar konsisten dengan tema
+          const red = getComputedStyle(document.documentElement)
+            .getPropertyValue("--red")
+            .trim();
+          const blue = getComputedStyle(document.documentElement)
+            .getPropertyValue("--blue")
+            .trim();
+          const green = getComputedStyle(document.documentElement)
+            .getPropertyValue("--green")
+            .trim();
+          const purple = getComputedStyle(document.documentElement)
+            .getPropertyValue("--purple")
+            .trim();
+
+          // Plot Kilang (popup menampilkan koordinat 5 desimal agar ringkas ±1 meter)
+          cm(kilang.lat, kilang.lon, red, "Kilang")
+            .addTo(markersLayer)
+            .bindPopup(
+              `<b>Kilang</b><br><span class="code">${kilang.lat.toFixed(
+                5
+              )},${kilang.lon.toFixed(5)}</span>`
+            );
+
+          // Plot Depo (nomori 1..N)
+          depos.forEach((d, i) => {
+            cm(d.lat, d.lon, blue, `Depo ${i + 1}`)
+              .addTo(markersLayer)
+              .bindPopup(
+                `<b>Depo ${i + 1}</b><br><span class="code">${d.lat.toFixed(
+                  5
+                )},${d.lon.toFixed(5)}</span>`
+              );
+          });
+          // Plot SPBU (nomori 1..M sesuai urutan input)
+          spbus.forEach((s, i) => {
+            cm(s.lat, s.lon, green, `SPBU ${i + 1}`)
+              .addTo(markersLayer)
+              .bindPopup(
+                `<b>SPBU ${i + 1}</b><br><span class="code">${s.lat.toFixed(
+                  5
+                )},${s.lon.toFixed(5)}</span>`
+              );
+          });
+
+          // Fit bounds semua titik agar peta langsung menampilkan area kerja.
+          // padding [30,30] agar tidak mepet ke tepi UI (dalam pixel).
+          const allLatLngs = [
+            [kilang.lat, kilang.lon],
+            ...depos.map((d) => [d.lat, d.lon]),
+            ...spbus.map((s) => [s.lat, s.lon]),
+          ];
+          map.fitBounds(L.latLngBounds(allLatLngs), { padding: [30, 30] });
+
+          if (drawToKilang.checked) {
+            setStatus("Mengurutkan rute Kilang → Depo (OSRM Trip)…");
+            let kdTrip;
+            try {
+              // Trip dari kilang ke seluruh depo, start dikunci di titik pertama (kilang),
+              // roundtrip=false artinya bebas berakhir di depo mana pun yang optimal.
+              kdTrip = await osrmTrip([kilang, ...depos], {
+                sourceFirst: true,
+                roundtrip: false,
+              });
+            } catch (e) {
+              appendOutput(
+                `<div>⚠️ OSRM Trip Kilang→Depo gagal: <span class="code">${e.message}</span>. Server publik kadang sibuk.</div>`
+              );
+            }
+            // --- Routing 1: Kilang → (urut Depo optimal) ---
+            if (kdTrip) {
+              const trip = kdTrip.trips[0];
+              // Gambar polyline rute utama warna ungu (purple)
+              L.geoJSON(trip.geometry, {
+                style: { color: purple, weight: 5, opacity: 0.9 },
+              }).addTo(routesLayer);
+
+              // Urutan kunjungan depo berdasarkan waypoint_index:
+              // OSRM memberi "waypoint_index": 0 untuk kilang, 1..N untuk depo
+              // Kita tampilkan Depo 1..N sesuai indeks ini.
+              const visitDepos = kdTrip.waypoints
+                .filter((wp) => wp.waypoint_index > 0) // skip kilang (0)
+                .sort((a, b) => a.waypoint_index - b.waypoint_index); // pastikan urut
+
+              appendOutput(`<h4>Rute Kilang → Depo</h4>`);
+              appendOutput(
+                `<div>Jarak: <b>${fmtDist(
+                  trip.distance
+                )}</b> • Durasi: <b>${fmtDur(trip.duration)}</b></div>`
+              );
+              const listHTML = visitDepos
+                .map((wp) => `<li>Depo ${wp.waypoint_index}</li>`)
+                .join("");
+              appendOutput(`<ul>${listHTML}</ul>`);
+            }
+          }
+
+          // --- Clustering SPBU ke depo terdekat ---
+          setStatus("Mengelompokkan SPBU ke depo terdekat…");
+          const buckets = assignSpbuToDepots(spbus, depos);
+          appendOutput(`<h4>Kelompok SPBU per Depo</h4>`);
+          buckets.forEach((arr, idx) => {
+            appendOutput(
+              `<div><b>Depo ${idx + 1}</b> • ${arr.length} SPBU</div>`
+            );
+          });
+
+          // --- Routing 2: per Depo → SPBU assigned ---
+          for (let dIndex = 0; dIndex < depos.length; dIndex++) {
+            const depot = depos[dIndex];
+            const spOfDepot = buckets[dIndex];
+            if (spOfDepot.length === 0) continue;
+
+            setStatus(
+              `Optimasi Depo ${dIndex + 1} → ${spOfDepot.length} SPBU…`
+            );
+            // Pilih warna rute berdasarkan indeks depo (cycle di palet)
+            const color = clusterColors[dIndex % clusterColors.length];
+
+            let tripData = null;
+            try {
+              // Trip dari satu depo (sebagai start) mengunjungi semua SPBU di cluster itu
+              // sourceFirst:true memastikan start di depo, roundtrip:false artinya akhir bebas
+              tripData = await osrmTrip([depot, ...spOfDepot], {
+                sourceFirst: true,
+                roundtrip: false,
+              });
+            } catch (e) {
+              appendOutput(
+                `<div>⚠️ OSRM Trip Depo ${
+                  dIndex + 1
+                } gagal: <span class="code">${e.message}</span></div>`
+              );
+              continue;
+            }
+
+            const trip = tripData.trips[0];
+            // Gambar rute cluster (warna khas per depo)
+            L.geoJSON(trip.geometry, {
+              style: { color, weight: 4, opacity: 0.9 },
+            }).addTo(routesLayer);
+
+            // Optional: return to depot
+            let backDist = 0,
+              backDur = 0;
+            if (returnDepot.checked) {
+              // Ambil waypoint terakhir (titik kunjungan terakhir) lalu rute balik ke depo
+              const lastWp = tripData.waypoints[tripData.waypoints.length - 1];
+              const last = { lat: lastWp.location[1], lon: lastWp.location[0] };
+              try {
+                const back = await osrmRoute(last, depot);
+                const r0 = back.routes[0];
+                backDist = r0.distance;   // tambahkan jarak balik
+                backDur = r0.duration;    // tambahkan durasi balik
+                // Gambar garis putus-putus untuk segmen "kembali ke depo"
+                L.geoJSON(r0.geometry, {
+                  style: { color, weight: 3, opacity: 0.8, dashArray: "6 6" },
+                }).addTo(routesLayer);
+              } catch (e) {
+                appendOutput(
+                  `<div>⚠️ Gagal menutup loop Depo ${
+                    dIndex + 1
+                  }: <span class="code">${e.message}</span></div>`
+                );
+              }
+            }
+
+            // Urutan kunjungan SPBU: waypoint_index 0 adalah depo, 1..M adalah SPBU 1..M
+            const spVisit = tripData.waypoints
+              .filter((wp) => wp.waypoint_index > 0)
+              .sort((a, b) => a.waypoint_index - b.waypoint_index);
+
+            // Tampilkan daftar SPBU sesuai numbering input (1..M),
+            // serta koordinat "snapped" (hasil OSRM) agar sesuai rute jalan.
+            const li = spVisit
+              .map((wp) => {
+                const spIndex = wp.waypoint_index; // 1..M sesuai urutan input spOfDepot
+                const loc = wp.location; // [lon, lat]
+                return `<li>SPBU ${spIndex} <span class="code">${loc[1].toFixed(
+                  5
+                )},${loc[0].toFixed(5)}</span></li>`;
+              })
+              .join("");
+
+            appendOutput(`<h4>Depo ${dIndex + 1} → SPBU (OSRM)</h4>`);
+            appendOutput(
+              `<div>Jarak: <b>${fmtDist(
+                trip.distance + backDist
+              )}</b> • Durasi: <b>${fmtDur(trip.duration + backDur)}</b> ${
+                returnDepot.checked
+                  ? '• <span class="code">kembali ke depo</span>'
+                  : ""
+              }</div>`
+            );
+            appendOutput(`<ul>${li}</ul>`);
+          }
+
+          setStatus("Selesai ✅");
+        } catch (err) {
+          // Tangkap error tak terduga agar UX tidak "diam saja"
+          console.error(err);
+          setStatus("Terjadi kesalahan: " + (err.message || err));
+          appendOutput(
+            `<div>❌ Error: <span class="code">${
+              err.message || err
+            }</span></div>`
+          );
+        } finally {
+          // Re-enable tombol agar user bisa menjalankan lagi
+          runBtn.disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>
